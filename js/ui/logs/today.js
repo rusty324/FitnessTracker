@@ -6,6 +6,7 @@ import * as store from '../../storage/store.js';
 import { isDesktop } from '../layout.js';
 import { el, exerciseLink, filePicker, openModal, toast, undoToast } from '../components.js';
 import { reviewBanner, weekDots, weekStartDay } from './review.js';
+import { returnBanner } from './return-banner.js';
 import { overdueCard } from '../overdue.js';
 import { doneItemIds, sessionRecordId, sessionStatus } from '../../sessions.js';
 import { occurrences, repeatWeek } from '../../schedule.js';
@@ -18,7 +19,7 @@ import { makeBodyMetric, makeLogEntry, sessionItems } from '../../models.js';
 import { defaultGear, hasCardioData, isCardioExercise, sportOf } from '../../cardio.js';
 import { ghostSet, lastPerformance, setsOf } from '../../history.js';
 import { clearDraft, draftKey, flushDraft, flushItem, forgetLog, readDraft, removeDraftItem, setDraftMode, updateDraftItem } from '../../draft.js';
-import { estimateMinutes, minimumSession } from '../../minimum.js';
+import { KEEP, estimateMinutes, minimumSession } from '../../minimum.js';
 import { delayDialog, delayLabel } from '../delay.js';
 import { restSecondsFor, restSettings, setSessionActive, skipRest, startRest } from '../../rest-timer.js';
 import { CLINICIAN_LINE, PAIN_REGIONS, RUN_REGIONS, effectivePain, hasRun, painTwoWeeksRunning, stopLine } from '../../pain.js';
@@ -70,6 +71,8 @@ export function renderTodayMain(today, lib, logs, loggedByPe, desktop) {
   if (overdue) S.root.appendChild(overdue);
   const banner = reviewBanner(today);
   if (banner) S.root.appendChild(banner);
+  const back = returnBanner(today);
+  if (back) S.root.appendChild(back);
   if (!desktop) S.root.appendChild(weighInCard(today));
 
   let anyPlanned = false;
@@ -484,7 +487,9 @@ export function exerciseCard({ plan, session, week, today, key, logs, entries, b
   const draftItem = readDraft(key).items[item.id];
   // What to do this time (js/progression.js): advisory, derived from the
   // logs before today, never stored. ✕ hides it for this visit.
-  const sug = reps && !timed ? suggestionFor({
+  // Cardio gets one only after a layoff (js/detraining.js): the plan's
+  // duration or distance scaled to what the aerobic system has kept.
+  const sug = (reps && !timed) || (!reps && isCardioExercise(ex) && !KEEP.includes(block?.type)) ? suggestionFor({
     exercise: ex, target: t, weekIsDeload: !!week?.isDeload,
     logs: logs.filter((l) => l.date < today), plans, today, records: store.get('sessions'),
   }) : null;
@@ -509,12 +514,20 @@ export function exerciseCard({ plan, session, week, today, key, logs, entries, b
 
   // Timed / cardio work: the full log form.
   if (!reps) {
+    // A suggested (scaled) cardio target is what the form starts from, so
+    // logging "as planned" after a layoff doesn't log the full plan.
+    const scaled = active && !log && sug.target ? sug.target : null;
+    const pe = scaled ? { ...item, target: scaled } : item;
     return el('div', { class: `card ex-card tappable${log ? ' is-finished' : ''}`, dataset: { item: item.id },
-      onclick: () => logEntryModal(log ? { existing: log, plan, pe: item, ex } : { plan, session, pe: item, ex }) },
+      onclick: () => logEntryModal(log ? { existing: log, plan, pe: item, ex } : { plan, session, pe, ex }) },
     el('div', { class: 'ex-head' },
       el('div', { class: 'row-main' }, title,
         el('div', { class: 'row-sub' }, log ? `✓ ${actualSummary(log.actual)}` : targetText)),
-      el('span', { class: 'chev' }, log ? 'Edit' : 'Log ›')));
+      el('span', { class: 'chev' }, log ? 'Edit' : 'Log ›')),
+    scaled && suggestionChip(sug, ex, {
+      target: t,
+      onDismiss: () => { dismissedSug.add(item.id); render(); },
+    }));
   }
 
   const open = S.expandedItem === item.id;

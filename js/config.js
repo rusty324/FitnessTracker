@@ -251,8 +251,27 @@ export const PROGRESSION = {
   addAfterSessions: 1, // sessions at the top of the range before adding weight
   variantAdvanceAfter: 2, // matches the plan's progressionPolicy.generalRule
   dropAfterSessions: 2, // consecutive sessions with the first set below the range
-  layoffDays: 21,
-  layoffFactor: 0.9, // unvalidated heuristic; keep configurable
+  layoffDays: 21, // a gap this long (or longer) is a return, not just a rest
+};
+
+// Detraining (js/detraining.js): the share of a capacity kept after `days`
+// without training it —
+//     retention(d) = floor + (1 − floor) · exp(−max(0, d − graceDays) / tauDays)
+// Strength is kept far longer than aerobic fitness, so each has its own curve.
+// UNVALIDATED heuristics fitted by eye to the ranges in the detraining
+// literature (strength: little loss for ~2–3 weeks, ~5–10% by a month, a
+// plateau well above half; aerobic: VO2max and plasma volume fall within
+// 1–2 weeks, a quarter or so of the gain gone by a month). Tune freely —
+// nothing here is stored, so changing it restates every suggestion.
+export const DETRAINING = {
+  strength: { graceDays: 14, tauDays: 60, floor: 0.7 },
+  aerobic: { graceDays: 7, tauDays: 30, floor: 0.5 },
+  // After a return the plan's targets come back over this many sessions
+  // (the first back is session 1), not all at once.
+  rampSessions: 3,
+  // A factor within this of 1 isn't worth a chip or a banner (a 3% trim of a
+  // load is under one plate step anyway).
+  minEffect: 0.03,
 };
 
 // Weight trend (js/trend.js). A heuristic, not medical advice: a loss rate

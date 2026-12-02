@@ -63,7 +63,8 @@ step('hold: back-off set at 50 leaves only 2 working sets', g.backoff === 'hold'
 step('drop: two sessions at 60 with a first set of 6 → 57.5', g.drop.kind === 'drop' && g.drop.weightKg === 57.5);
 step('one such session is a hold', g.dropOne === 'hold');
 step('deload week at the top of the range: no change', g.deload.kind === 'deload' && g.deload.weightKg === 60 && /Deload week/.test(g.deload.reason));
-step('return: 30 days off, 60 × 0.9 = 54 → 55', g.ret.kind === 'return' && g.ret.weightKg === 55);
+step('return: 30 days off, strength keeps ~93% (js/detraining.js), 60 × 0.93 = 55.8 → 55',
+  g.ret.kind === 'return' && g.ret.weightKg === 55 && Math.abs(g.ret.factor - 0.93) < 0.005, JSON.stringify(g.ret));
 step('imperial: 135 lb (61.235 kg) → add shows 140 lb', g.imperial.kind === 'add' && near(g.imperial.weightKg * 2.20462262, 140), g.imperial.weightKg);
 step('variant: two sessions at the top of level 2 → advance to 3, reps reset', g.adv.kind === 'advance' && g.adv.variantLevel === 3 && g.adv.repsMin === 10);
 step('variant: one session at the top → hold', g.advOne === 'hold');

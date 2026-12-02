@@ -19,7 +19,8 @@
 
 import { MIN_SESSION } from './config.js';
 
-const KEEP = ['warmup', 'cooldown'];
+// Block types that are never scaled down (also true for a return after a layoff).
+export const KEEP = ['warmup', 'cooldown'];
 
 export function minimumTarget(t = {}, factor = MIN_SESSION.factor) {
   const out = { ...t };

@@ -4,6 +4,9 @@
 import { formatWeight, weightUnit } from '../units.js';
 import { el } from './components.js';
 import { suggestNext, sessionsOf } from '../progression.js';
+import { cardioDatesFor, cardioReturn } from '../detraining.js';
+import { isCardioExercise } from '../cardio.js';
+import * as store from '../storage/store.js';
 import { targetSummary } from './plans-tab.js';
 import { painHoldFor } from '../pain.js';
 
@@ -15,11 +18,20 @@ export const CHANGES_GHOSTS = ['add', 'drop', 'return', 'advance', 'regress'];
 const w = (kg) => formatWeight(weightUnit() === 'lb' ? kg : Math.round(kg * 10) / 10);
 const nameOf = (ex, lvl) => ex?.variants?.find((v) => v.level === lvl)?.name ?? `level ${lvl}`;
 
+// What a return suggestion asks for: a weight (strength), a scaled cardio
+// target, or the reps at the level you're staying on (bodyweight ladders).
+function returnWhat(s, ex) {
+  if (s.target) return targetSummary(s.target);
+  if (s.weightKg != null) return w(s.weightKg);
+  const reps = s.repsMax != null && s.repsMax !== s.repsMin ? `${s.repsMin}–${s.repsMax}` : s.repsMin;
+  return `${reps} reps${s.variantLevel != null ? ` · ${nameOf(ex, s.variantLevel)}` : ''}`;
+}
+
 export function suggestionTitle(s, ex) {
   switch (s.kind) {
     case 'add': return `Try ${w(s.weightKg)}`;
     case 'drop': return `Drop to ${w(s.weightKg)}`;
-    case 'return': return `Ease back in: ${w(s.weightKg)}`;
+    case 'return': return `Ease back in: ${returnWhat(s, ex)}`;
     case 'advance': return `Move up: ${nameOf(ex, s.variantLevel)}`;
     case 'regress': return `Step back: ${nameOf(ex, s.variantLevel)}`;
     case 'variant_gap': return `Stay at ${nameOf(ex, s.variantLevel)}`;
@@ -32,6 +44,12 @@ export const arrowOf = (s) => (['add', 'advance'].includes(s.kind) ? '↑' : ['d
 // "Plan: 3 × 10 · L3 · Suggested: level 4, 3 × 10" — only when they differ.
 export function planVsSuggested(target, s, ex) {
   if (!target?.kind) return null;
+  if (s.target) return `Plan: ${targetSummary(target)} · Suggested: ${targetSummary(s.target)}`;
+  // A ladder return keeps the level and trims the reps: compare reps, not levels.
+  if (s.kind === 'return' && s.weightKg == null) {
+    const was = target.repsMax ?? target.reps ?? target.repsMin;
+    return was != null && s.repsMax != null && was !== s.repsMax ? `Plan: ${targetSummary(target)} · Suggested: ${returnWhat(s, ex)}` : null;
+  }
   const levelDiffers = s.variantLevel != null && target.variantLevel != null && s.variantLevel !== target.variantLevel;
   const weightDiffers = s.weightKg != null && target.weight != null && Math.abs(s.weightKg - target.weight) > 0.01;
   if (!levelDiffers && !weightDiffers) return null;
@@ -60,8 +78,20 @@ export function suggestionChip(s, ex, { target = null, onDismiss = null } = {}) 
 // The suggestion for an exercise from store data. logs: everything before
 // the day it's for.
 // records: data/sessions.json, for the pain hold.
+const SPORT_WORD = { run: 'run', walk: 'walk', bike: 'ride', swim: 'swim', row: 'row' };
+
 export function suggestionFor({ exercise, target, weekIsDeload = false, logs, plans, today, records = [] }) {
   if (!exercise) return null;
+  // Cardio has no progression rule, only the return after a layoff.
+  if (isCardioExercise(exercise)) {
+    return cardioReturn({
+      plannedTarget: target, today, sportLabel: SPORT_WORD[exercise.modality] ?? 'cardio',
+      dates: cardioDatesFor({
+        exercise, logs, today, activities: store.getActivityEntries(),
+        exercises: store.get('exercises'), matches: store.get('matches'),
+      }),
+    });
+  }
   return suggestNext({
     painHold: painHoldFor(exercise.id, records, plans),
     exercise,

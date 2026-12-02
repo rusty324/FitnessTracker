@@ -9,10 +9,10 @@
 import { PROGRESSION, WEIGHT_STEP } from './config.js';
 import { repsPerSet, weightsPerSet } from './sets.js';
 import { variantLevelFor } from './load.js';
+import { layoffState } from './detraining.js';
 
 const LB_PER_KG = 2.20462262;
 const WEIGHTED = ['barbell', 'dumbbell', 'machine', 'kettlebell'];
-const DAY = 86400000;
 
 // [lo, hi] from a target: a range, else a fixed rep count as [reps, reps]
 // (the couch-to-10K plan uses fixed reps, so "top of range" is the
@@ -92,7 +92,7 @@ export function suggestNext({ exercise, plannedTarget = null, history = [], week
   if (!mode || !history.length) return null;
   return mode === 'double'
     ? double({ exercise, plannedTarget, history, weekIsDeload, today, units, painHold })
-    : variant({ exercise, plannedTarget, history, weekIsDeload, painHold });
+    : variant({ exercise, plannedTarget, history, weekIsDeload, today, painHold });
 }
 
 function double({ exercise, plannedTarget, history, weekIsDeload, today, units, painHold }) {
@@ -104,11 +104,17 @@ function double({ exercise, plannedTarget, history, weekIsDeload, today, units, 
   const basis = { date: last.date, sets: last.sets };
   const at = `${repList(last.sets)} at ${fmtW(lw.weightKg, units)} on ${fmtDate(last.date)}`;
 
-  const gapDays = Math.round((Date.parse(today) - Date.parse(last.date)) / DAY);
-  if (gapDays > PROGRESSION.layoffDays) {
-    const kg = fromDisplay(snap(toDisplay(lw.weightKg, units) * PROGRESSION.layoffFactor, step), units);
-    return { kind: 'return', weightKg: kg, repsMin: lo, repsMax: hi, basis,
-      reason: `${gapDays} days since you last did this (${at}). Ease back in at ${fmtW(kg, units)}.` };
+  // After a layoff (js/detraining.js): the last working weight × what strength
+  // keeps after that long off. Strength fades slowly, so a month off is ~7%
+  // and the rule's own add-weight step climbs the rest of the way back. A
+  // trim that snaps to the same plate step is no change: fall through.
+  const back = layoffState({ dates: history.map((s) => s.date), today, domain: 'strength' });
+  if (back?.phase === 'return') {
+    const kg = fromDisplay(Math.max(0, snap(toDisplay(lw.weightKg, units) * back.factor, step)), units);
+    if (kg < lw.weightKg - 0.001) {
+      return { kind: 'return', weightKg: kg, repsMin: lo, repsMax: hi, basis, factor: back.factor, gapDays: back.gapDays,
+        reason: `${back.gapDays} days since you last did this (${at}). Strength fades slowly: about ${Math.round(back.factor * 100)}% of that weight, then add back as the reps come.` };
+    }
   }
   if (weekIsDeload) return { kind: 'deload', weightKg: lw.weightKg, basis, reason: 'Deload week. No progression.' };
   if (painHold) return { kind: 'hold', weightKg: lw.weightKg, repsMin: lo, repsMax: hi, basis, reason: 'Pain flagged last session. Hold here; no increase.' };
@@ -146,7 +152,7 @@ function double({ exercise, plannedTarget, history, weekIsDeload, today, units, 
       : `Last time ${repList(working(full[0]).sets)} at ${fmtW(working(full[0]).weightKg, units)}; add weight when every set reaches ${hi}.` };
 }
 
-function variant({ exercise, plannedTarget, history, weekIsDeload, painHold }) {
+function variant({ exercise, plannedTarget, history, weekIsDeload, today, painHold }) {
   const range = rangeOf(plannedTarget);
   if (!range) return null;
   const [lo, hi] = range;
@@ -162,6 +168,24 @@ function variant({ exercise, plannedTarget, history, weekIsDeload, painHold }) {
   const basis = { date: last.date, sets: last.sets };
   const planned = plannedTarget?.sets ?? 1;
 
+  // After a layoff (js/detraining.js) bodyweight work loses reps before it
+  // loses a level: keep the rung, scale the reps the plan asks for, and let
+  // the factor climb back over the next sessions. While climbing, falling
+  // short of the plan's reps is expected, so it must not read as "regress".
+  const back = layoffState({ dates: history.map((s) => s.date), today, domain: 'strength' });
+  const rebuilding = back?.phase === 'ramp';
+  if (back && back.phase !== 'ready') {
+    const lo2 = Math.max(1, Math.round(lo * back.factor));
+    const hi2 = Math.max(lo2, Math.round(hi * back.factor));
+    if (lo2 < lo || hi2 < hi) {
+      const pct = Math.round(back.factor * 100);
+      return { kind: 'return', variantLevel: L, repsMin: lo2, repsMax: hi2, basis, factor: back.factor, gapDays: back.gapDays,
+        reason: back.phase === 'return'
+          ? `${back.gapDays} days since you last did this (last: ${repList(last.sets)} on ${fmtDate(last.date)}). Stay at ${nameOf(L)} and aim for about ${pct}% of the reps.`
+          : `Rebuilding: session ${back.step + 1} since you came back. Aim for about ${pct}% of the plan's reps at ${nameOf(L)}.` };
+    }
+  }
+
   if (weekIsDeload) return { kind: 'deload', variantLevel: L, basis, reason: 'Deload week. No progression.' };
   if (painHold) return { kind: 'hold', variantLevel: L, repsMin: lo, repsMax: hi, basis, reason: 'Pain flagged last session. Hold here; no increase.' };
 
@@ -173,7 +197,7 @@ function variant({ exercise, plannedTarget, history, weekIsDeload, painHold }) {
   }
   const best = Math.max(...last.sets.map((s) => s.reps));
 
-  if (below(L) != null && atL.length >= 2 && atL.slice(0, 2).every((s) => (s.sets[0]?.reps ?? Infinity) < lo)) {
+  if (!rebuilding && below(L) != null && atL.length >= 2 && atL.slice(0, 2).every((s) => (s.sets[0]?.reps ?? Infinity) < lo)) {
     return { kind: 'regress', variantLevel: below(L), repsMin: lo, repsMax: hi, basis,
       reason: `First set under ${lo} in your last two sessions at ${nameOf(L)}. Step back to ${nameOf(below(L))}.` };
   }
